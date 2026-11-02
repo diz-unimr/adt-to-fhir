@@ -273,7 +273,7 @@ mod tests {
                 assert!(!o.unwrap().meta.id.is_empty())
             }
             Err(e) => {
-                println!("{}", e);
+                eprintln!("{}", e);
                 panic!("failed hl7 to DTO mapping")
             }
         }

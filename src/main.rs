@@ -22,7 +22,7 @@ async fn main() {
     let config = match AppConfig::new() {
         Ok(config) => config,
         Err(e) => {
-            println!("Failed to parse app settings: {e}");
+            eprintln!("Failed to parse app settings: {e}");
             process::exit(1)
         }
     };
