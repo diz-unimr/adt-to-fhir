@@ -1,6 +1,7 @@
 use anyhow::anyhow;
 use config::{Config, Environment, File};
 use serde::{Deserialize, Serialize};
+use time_tz::Tz;
 use validator::Validate;
 
 #[derive(Default, Debug, Deserialize, Clone)]
@@ -117,6 +118,22 @@ impl AppConfig {
                 Ok(()) => Ok(c),
                 Err(e) => Err(anyhow!(e)),
             })?
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LoaderConfig {
+    // todo: integrate into app.yaml
+    /// Zeitzone, in der die (zeitzonenlosen) `TIMESTAMP`-Spalten gespeichert sind.
+    /// Daraus wird der `OffsetDateTime` inkl. Sommerzeit berechnet.
+    pub timezone: &'static Tz,
+}
+
+impl Default for LoaderConfig {
+    fn default() -> Self {
+        Self {
+            timezone: time_tz::timezones::db::europe::BERLIN,
+        }
     }
 }
 

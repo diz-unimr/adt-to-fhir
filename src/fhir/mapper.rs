@@ -7,7 +7,7 @@ use anyhow::anyhow;
 use fhir_model::Instant;
 use fhir_model::r4b::codes::BundleType;
 use fhir_model::r4b::resources::{Bundle, BundleEntry, ResourceType};
-use fhir_model::r4b::types::{CodeableConcept, Coding, Identifier, Meta, Reference};
+use fhir_model::r4b::types::{Coding, Identifier, Meta, Reference};
 use fhir_model::time::OffsetDateTime;
 
 use fhir_core::mapping::misc::resource_ref;

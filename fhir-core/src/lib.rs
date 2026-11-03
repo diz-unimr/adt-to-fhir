@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![crate_type = "lib"]
 extern crate core;
 

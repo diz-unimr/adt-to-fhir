@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![crate_type = "lib"]
 pub mod hl7;
 pub mod hl7_error;
