@@ -3,14 +3,20 @@ use config::{Config, Environment, File};
 use serde::{Deserialize, Serialize};
 use time_tz::Tz;
 use validator::Validate;
-
-#[derive(Default, Debug, Deserialize, Clone)]
+#[derive(Default, Debug, Deserialize, Clone, Validate)]
 pub struct App {
     pub log_level: String,
     pub telemetry_endpoint: String,
 }
 
-#[derive(Default, Deserialize, Clone, Debug, Validate)]
+#[derive(Default, Debug, Deserialize, Clone)]
+pub struct ProcessorConfig {
+    pub kafka: Kafka,
+    pub data_source: DataSource,
+    pub db_connection_url: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Validate)]
 pub struct Kafka {
     pub brokers: String,
     pub security_protocol: String,
@@ -21,6 +27,20 @@ pub struct Kafka {
     pub offset_reset: String,
     #[validate(range(min = 1, max = 20))]
     pub num_partitions: i32,
+}
+impl Default for Kafka {
+    fn default() -> Kafka {
+        Kafka {
+            brokers: "localhost:9092".to_string(),
+            security_protocol: "plaintext".to_string(),
+            ssl: None,
+            consumer_group: "adt-to-fhir".to_string(),
+            input_topic: "adt-hl7".to_string(),
+            output_topic: "adt-fhir".to_string(),
+            offset_reset: "earliest".to_string(),
+            num_partitions: 1,
+        }
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -90,14 +110,22 @@ pub struct Ssl {
 #[derive(Deserialize, Clone)]
 pub struct AppConfig {
     pub app: App,
-    pub kafka: Kafka,
+    pub processor_config: ProcessorConfig,
     pub fhir: Fhir,
 }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckMode {
     Strict,
     Lenient,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DataSource {
+    Database,
+    #[default]
+    KafkaTopic,
 }
 
 impl AppConfig {
@@ -114,7 +142,7 @@ impl AppConfig {
             // .map_err(|e| anyhow!(e))
             .try_deserialize::<Self>()
             // validate
-            .map(|c| match c.kafka.validate() {
+            .map(|c| match c.processor_config.kafka.validate() {
                 Ok(()) => Ok(c),
                 Err(e) => Err(anyhow!(e)),
             })?
@@ -139,5 +167,5 @@ impl Default for LoaderConfig {
 
 #[cfg(test)]
 mod tests {
-    // config test are in main crate, since app.yaml is alos there
+    // config test are in main crate, since app.yaml is also there
 }

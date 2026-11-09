@@ -7,7 +7,7 @@ use anyhow::anyhow;
 use fhir_model::Instant;
 use fhir_model::r4b::codes::BundleType;
 use fhir_model::r4b::resources::{Bundle, BundleEntry, ResourceType};
-use fhir_model::r4b::types::{Coding, Identifier, Meta, Reference};
+use fhir_model::r4b::types::{Identifier, Meta, Reference};
 use fhir_model::time::OffsetDateTime;
 
 use fhir_core::mapping::misc::resource_ref;
@@ -39,13 +39,42 @@ impl FhirMapper {
         })
     }
 
-    pub(crate) fn map(&self, msg: &str) -> Result<Option<String>, MappingError> {
-        // deserialize
+    pub(crate) fn map_cdm_to_fhir_bundle(
+        &self,
+        cdm: [CdmModelData],
+    ) -> Result<Option<String>, MappingError> {
+        if resources.is_empty() {
+            return Ok(None);
+        }
 
+        let result = Bundle::builder()
+            .r#type(BundleType::Transaction)
+            .entry(resources)
+            .identifier(
+                Identifier::builder()
+                    .value(get_message_key(&v2_msg)?.to_string())
+                    .system(self.config.bundle_identifier_system.to_string())
+                    .build()?,
+            )
+            .meta(
+                Meta::builder()
+                    .last_updated(Instant(OffsetDateTime::now_utc()))
+                    .build()?,
+            )
+            .build()?;
+
+        // serialize
+        let result = serde_json::to_string(&result).expect("failed to serialize output bundle");
+
+        Ok(Some(result))
+    }
+
+    pub(crate) fn map_hl7_to_fhir_bundle(&self, msg: &str) -> Result<Option<String>, MappingError> {
+        // deserialize
         let v2_msg = Message::parse_with_lenient_newlines(msg, true)?;
 
         // map hl7 message
-        let resources = self.map_resources(&v2_msg)?;
+        let resources = self.map_hl7_message(&v2_msg)?;
 
         if resources.is_empty() {
             return Ok(None);
@@ -73,7 +102,7 @@ impl FhirMapper {
         Ok(Some(result))
     }
 
-    fn map_resources(&self, v2_msg: &Message) -> Result<Vec<Option<BundleEntry>>> {
+    fn map_hl7_message(&self, v2_msg: &Message) -> Result<Vec<Option<BundleEntry>>> {
         if query(v2_msg, PV1_2).is_some_and(|f| f == "H") {
             log!(
                 Level::Info,
@@ -84,11 +113,11 @@ impl FhirMapper {
             return Ok(vec![]);
         }
 
-        let p = self.map_patient(v2_msg)?;
-        let e = self.map_encounter(v2_msg)?;
-        let l = self.map_locations(v2_msg)?;
-        let obs = self.map_observations(v2_msg)?;
-        let org = self.map_organizations(v2_msg)?;
+        let p = self.map_hl7_to_patient(v2_msg)?;
+        let e = self.map_hl7_to_encounter(v2_msg)?;
+        let l = self.map_hl7_to_locations(v2_msg)?;
+        let obs = self.map_hl7_to_observations(v2_msg)?;
+        let org = self.map_hl7_to_organizations(v2_msg)?;
         let res = p
             .into_iter()
             .chain(e)
@@ -101,7 +130,7 @@ impl FhirMapper {
         Ok(res)
     }
 
-    fn map_locations(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
+    fn map_hl7_to_locations(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
         let l = location_cdm_to_fhir::map(
             &hl7_to_location_cdm::map(v2_msg, &self.resources)?,
             &self.config,
@@ -109,14 +138,14 @@ impl FhirMapper {
         Ok(l)
     }
 
-    fn map_organizations(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
+    fn map_hl7_to_organizations(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
         let (dep, ward) = hl7_to_organization_cdm::map(v2_msg)?;
         let org: Vec<BundleEntry> =
             organization_cdm_to_fhir::map(dep, ward, &self.config, &self.resources)?;
         Ok(org)
     }
 
-    fn map_observations(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
+    fn map_hl7_to_observations(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
         let obs: Vec<BundleEntry> = match &hl7_to_observation_cdm::map(v2_msg)? {
             Some(obs_dto) => observation_cdm_to_fhir::map(obs_dto, &self.config)?,
             None => vec![],
@@ -124,7 +153,7 @@ impl FhirMapper {
         Ok(obs)
     }
 
-    fn map_patient(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
+    fn map_hl7_to_patient(&self, v2_msg: &Message) -> Result<Vec<BundleEntry>> {
         let p: Vec<BundleEntry> = match hl7_to_patient_cdm::map(v2_msg)? {
             Some(pat_raw) => {
                 if let Some(pat_entry) = patient_cdm_to_fhir::map(&pat_raw, &self.config)? {
@@ -140,7 +169,7 @@ impl FhirMapper {
         Ok(p)
     }
 
-    fn map_encounter(&self, msg: &Message) -> Result<Vec<BundleEntry>> {
+    fn map_hl7_to_encounter(&self, msg: &Message) -> Result<Vec<BundleEntry>> {
         if let Some(enc_cdm) = hl7_to_encounter_cdm::map(msg, &self.resources)? {
             Ok(fhir_core::mapping::encounter_cdm_to_fhir::map(
                 &enc_cdm,
@@ -218,7 +247,7 @@ mod tests {
         };
 
         // act
-        let mapped = mapper.map(&hl7).unwrap();
+        let mapped = mapper.map_hl7_to_fhir_bundle(&hl7).unwrap();
 
         // map back to assert
         let bundle: Bundle = serde_json::from_str(mapped.unwrap().as_str()).unwrap();
@@ -306,7 +335,7 @@ ZBE|30674176^ORBIS|202111230904||DUMMY"#,
         let expected_request_type = HTTPVerb::from_str(request_type_encounter.as_str()).unwrap();
 
         // act
-        let mapped = mapper.map(&hl7).unwrap();
+        let mapped = mapper.map_hl7_to_fhir_bundle(&hl7).unwrap();
         let bundle: Bundle = serde_json::from_str(mapped.unwrap().as_str()).unwrap();
 
         bundle.entry.iter().for_each(|entry| {
@@ -509,7 +538,7 @@ PID|1|111111|111111||Musterfrau^Marta|Mustergeburtsname|20090515|F|||Mustergasse
 PV1|1|I|IDIST041^041-10^^KCH^^123444|R||IDIST041^041-13^1^KCH^^123444|||44444ARZT^Arzt^Hans Jürgen^^Praxis^^Dr. med.|N||||||N|||21600000||K||||||||||||||||||1300||||||||||||A
 ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        let result = mapper.map(input);
+        let result = mapper.map_hl7_to_fhir_bundle(input);
         if let Err(err) = &result {
             assert!(
                 err.to_string()
@@ -523,7 +552,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -548,7 +577,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -574,7 +603,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -597,7 +626,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -618,7 +647,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -639,7 +668,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -660,7 +689,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -681,7 +710,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -702,7 +731,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -723,7 +752,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -744,7 +773,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let binding = read_test_resource(test_file);
 
         let mapper = FhirMapper::new(get_test_config()).unwrap();
-        match mapper.map(binding.as_str()) {
+        match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
                 let raw: Value = serde_json::from_str(&result).unwrap();
                 let b: Bundle = serde_json::from_value(raw).unwrap();
@@ -779,7 +808,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
             let binding = read_test_resource(test_file);
 
             let mapper = FhirMapper::new(get_test_config()).unwrap();
-            match mapper.map(binding.as_str()) {
+            match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
                 Ok(Some(bundle)) => {
                     println!("file {} ", test_file);
 
@@ -890,7 +919,7 @@ PV1|1|I|POLPOLAMB^^^POL^POLPOL^945400^^^|R^^HL7~01^Normalfall^301||||||N||||||N|
         let msg = Message::parse_with_lenient_newlines(input, true).unwrap();
         let fhir_mapper = FhirMapper::new(get_test_config()).unwrap();
 
-        let result_entries = fhir_mapper.map_organizations(&msg);
+        let result_entries = fhir_mapper.map_hl7_to_organizations(&msg);
         assert!(result_entries.is_ok());
         if let Ok(result_entries) = result_entries {
             let department = result_entries.get(0).unwrap();
@@ -940,7 +969,7 @@ PV1|1|I|{}|R^^HL7~01^Normalfall^301||||||N||||||N|||00000000||K|||||||||||||||01
 
         let result = FhirMapper::new(get_test_config())
             .unwrap()
-            .map_locations(&msg)
+            .map_hl7_to_locations(&msg)
             .unwrap();
 
         assert_eq!(result.len(), expected_number_locations);
@@ -1024,7 +1053,7 @@ ZBE|30674176^ORBIS|202208221309||INSERT
 
         let result = FhirMapper::new(get_test_config())
             .unwrap()
-            .map_locations(&msg)
+            .map_hl7_to_locations(&msg)
             .unwrap();
 
         let loca: Location = resource_from(result.first().expect("one element expected"))

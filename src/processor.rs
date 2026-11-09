@@ -2,7 +2,8 @@ use crate::ClientConfig;
 use crate::error::{MappingError, ProcessingError};
 use crate::fhir::mapper::FhirMapper;
 use crate::metrics::{errors, process_count, process_latency};
-use adt_config::config::{Kafka, Ssl};
+use adt_config::config::DataSource::KafkaTopic;
+use adt_config::config::{DataSource, ProcessorConfig, Ssl};
 use futures::TryStreamExt;
 use futures::future::join_all;
 use futures::stream::FuturesUnordered;
@@ -23,7 +24,7 @@ use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Processor {
-    config: Kafka,
+    config: ProcessorConfig,
     mapper: Arc<FhirMapper>,
     producer: Arc<FutureProducer>,
     ctx: Context,
@@ -103,7 +104,7 @@ fn format_offsets_from_parts(topic_parts: &TopicPartitionList) -> String {
 }
 
 impl Processor {
-    pub(crate) fn new(config: Kafka, mapper: Arc<FhirMapper>, ctx: Context) -> Self {
+    pub(crate) fn new(config: ProcessorConfig, mapper: Arc<FhirMapper>, ctx: Context) -> Self {
         let producer = Arc::new(create_producer(config.clone()));
         Self {
             config,
@@ -116,22 +117,36 @@ impl Processor {
     pub(crate) async fn start(self) {
         let this = Arc::new(self);
 
-        let tasks = (1..=this.config.num_partitions)
+        let tasks = (1..=this.config.kafka.num_partitions)
             .map(|id| {
                 let this = this.clone();
-                tokio::spawn(this.run(id))
+                match this.config.data_source {
+                    KafkaTopic => tokio::spawn(this.run_kafka_source(id)),
+                    DataSource::Database => tokio::spawn(this.run_sql_source(id)),
+                }
             })
             .collect::<FuturesUnordered<_>>();
 
         join_all(tasks).await;
     }
 
-    async fn run(self: Arc<Self>, id: i32) {
+    async fn run_sql_source(self: Arc<Self>, id: i32) {
+        // todo:
+        // 1.init database connection pool
+
+        // 2. run processor-sql
+        // 2.1 support cancellation
+        // 3. map sql results to fhir via cdm mapper
+        // 4. produce results to kafka result topic
+        //
+    }
+
+    async fn run_kafka_source(self: Arc<Self>, id: i32) {
         loop {
             // create consumer
-            let instance_id = format!("{}_{id}", self.config.consumer_group);
+            let instance_id = format!("{}_{id}", self.config.kafka.consumer_group);
             let consumer = self.create_consumer(&instance_id);
-            let topic = &self.config.input_topic;
+            let topic = &self.config.kafka.input_topic;
             match consumer.subscribe(&[topic]) {
                 Ok(()) => {
                     info!(
@@ -155,7 +170,7 @@ impl Processor {
                 stream = consumer.stream().map_err(ProcessingError::from)
                 .try_for_each(|m| async {
                     let start = Instant::now();
-                    let result= self.process_message(m, id, consumer.clone()).await;
+                    let result= self.process_consumer_message(m, id, consumer.clone()).await;
                     let duration = start.elapsed().as_millis();
 
                     // record latency
@@ -166,7 +181,7 @@ impl Processor {
                     result
                 }) => {
                     info!("Starting Consumer[{instance_id}] for topic {}",
-                        self.config.input_topic);
+                        self.config.kafka.input_topic);
                     match stream {
                             // exit
                             Err(ProcessingError::Mapping(e)) => {
@@ -200,7 +215,7 @@ impl Processor {
         }
     }
 
-    async fn process_message(
+    async fn process_consumer_message(
         &self,
         m: BorrowedMessage<'_>,
         id: i32,
@@ -236,7 +251,7 @@ impl Processor {
 
         // filter tombstone records
         if let Some(payload) = payload {
-            let result = match self.mapper.map(&payload) {
+            let result = match self.mapper.map_hl7_to_fhir_bundle(&payload) {
                 Ok(Some(r)) => r,
                 Ok(None) => {
                     consumer.store_offset_from_message(&m)?;
@@ -266,7 +281,7 @@ impl Processor {
             };
 
             // send to output topic
-            let mut record = FutureRecord::to(&self.config.output_topic)
+            let mut record = FutureRecord::to(&self.config.kafka.output_topic)
                 .key(&key)
                 .payload(result.as_str());
             record.timestamp = m.timestamp().to_millis();
@@ -303,18 +318,18 @@ impl Processor {
     fn create_consumer(&self, instance_id: &str) -> ProcessingConsumer {
         let config = self.config.clone();
         let mut c = ClientConfig::new();
-        c.set("bootstrap.servers", config.brokers)
-            .set("security.protocol", config.security_protocol)
+        c.set("bootstrap.servers", config.kafka.brokers)
+            .set("security.protocol", config.kafka.security_protocol)
             .set("enable.partition.eof", "false")
-            .set("group.id", config.consumer_group)
+            .set("group.id", config.kafka.consumer_group)
             .set("group.instance.id", instance_id)
             .set("session.timeout.ms", "6000")
             .set("enable.auto.commit", "true")
             .set("enable.auto.offset.store", "false")
-            .set("auto.offset.reset", config.offset_reset)
+            .set("auto.offset.reset", config.kafka.offset_reset)
             .set_log_level(RDKafkaLogLevel::Debug);
 
-        if let Some(ssl) = config.ssl {
+        if let Some(ssl) = config.kafka.ssl {
             if let Some(value) = ssl.ca_location {
                 c.set("ssl.ca.location", value);
             }
@@ -355,15 +370,15 @@ fn deserialize_message(m: &BorrowedMessage) -> (String, Option<String>) {
     (key.to_owned(), payload.map(str::to_string).to_owned())
 }
 
-fn create_producer(config: Kafka) -> FutureProducer {
+fn create_producer(config: ProcessorConfig) -> FutureProducer {
     let mut c = ClientConfig::new();
-    c.set("bootstrap.servers", config.brokers)
-        .set("security.protocol", config.security_protocol)
+    c.set("bootstrap.servers", config.kafka.brokers)
+        .set("security.protocol", config.kafka.security_protocol)
         .set("compression.type", "gzip")
         .set("message.max.bytes", "6242880")
         .set_log_level(RDKafkaLogLevel::Debug);
 
-    set_ssl_config(c, config.ssl)
+    set_ssl_config(c, config.kafka.ssl)
         .create()
         .expect("Failed to create Kafka producer")
 }
@@ -391,7 +406,7 @@ mod tests {
     use crate::fhir::mapper::FhirMapper;
     use crate::processor::{Context, Processor, deserialize_message};
 
-    use adt_config::config::{AppConfig, Kafka};
+    use adt_config::config::{AppConfig, Kafka, ProcessorConfig};
     use adt_config::resources::ResourceMap;
     use adt_config::test_utils::tests::{get_dummy_resources, get_test_config, read_test_resource};
     use fhir_model::r4b::resources::{Bundle, ResourceType};
@@ -441,15 +456,14 @@ mod tests {
 
         // setup config
         let config = AppConfig {
-            kafka: Kafka {
-                brokers: mock_cluster.bootstrap_servers(),
-                offset_reset: String::from("earliest"),
-                security_protocol: String::from("plaintext"),
-                consumer_group: String::from("test"),
-                input_topic: INPUT_TOPIC.to_owned(),
-                output_topic: OUTPUT_TOPIC.to_owned(),
-                num_partitions: 1,
-                ssl: None,
+            processor_config: ProcessorConfig {
+                data_source: Default::default(),
+                kafka: dummy_kafka_cfg(
+                    mock_cluster.bootstrap_servers(),
+                    INPUT_TOPIC.to_string(),
+                    OUTPUT_TOPIC.to_string(),
+                ),
+                db_connection_url: None,
             },
             app: Default::default(),
             fhir: get_test_config(),
@@ -463,7 +477,7 @@ mod tests {
         // processor
         let token = CancellationToken::new();
         let p = Processor::new(
-            config.kafka,
+            config.processor_config,
             mapper,
             Context {
                 cancel: token,
@@ -495,6 +509,19 @@ mod tests {
         );
     }
 
+    fn dummy_kafka_cfg(brokers: String, input_topic: String, output_topic: String) -> Kafka {
+        Kafka {
+            brokers,
+            offset_reset: String::from("earliest"),
+            security_protocol: String::from("plaintext"),
+            consumer_group: String::from("test"),
+            input_topic,
+            output_topic,
+            num_partitions: 1,
+            ssl: None,
+        }
+    }
+
     #[tokio::test]
     async fn cancellation_test() {
         init_logging();
@@ -513,15 +540,19 @@ mod tests {
 
         // setup config
         let config = AppConfig {
-            kafka: Kafka {
-                brokers: mock_cluster.bootstrap_servers(),
-                offset_reset: String::from("earliest"),
-                security_protocol: String::from("plaintext"),
-                consumer_group: String::from("test"),
-                input_topic: INPUT_TOPIC.to_owned(),
-                output_topic: OUTPUT_TOPIC.to_owned(),
-                num_partitions: 1,
-                ssl: None,
+            processor_config: ProcessorConfig {
+                kafka: Kafka {
+                    brokers: mock_cluster.bootstrap_servers(),
+                    offset_reset: String::from("earliest"),
+                    security_protocol: String::from("plaintext"),
+                    consumer_group: String::from("test"),
+                    input_topic: INPUT_TOPIC.to_owned(),
+                    output_topic: OUTPUT_TOPIC.to_owned(),
+                    num_partitions: 1,
+                    ssl: None,
+                },
+                data_source: Default::default(),
+                db_connection_url: None,
             },
             app: Default::default(),
             fhir: get_test_config(),
@@ -543,7 +574,7 @@ mod tests {
 
         // processor
         let p = Processor::new(
-            config.kafka,
+            config.processor_config,
             mapper,
             Context {
                 cancel: token.clone(),

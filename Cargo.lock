@@ -16,6 +16,7 @@ dependencies = [
  "chrono",
  "config",
  "fhir-model",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

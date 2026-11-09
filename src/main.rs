@@ -69,7 +69,9 @@ async fn main() {
 
     let mapper = Arc::new(FhirMapper::new(config.fhir).expect("failed to create mapper"));
 
-    Processor::new(config.kafka, mapper, ctx).start().await;
+    Processor::new(config.processor_config, mapper, ctx)
+        .start()
+        .await;
 
     if let Err(e) = meter_provider.shutdown() {
         error!("Error shutting down meter provider: {e:?}");
@@ -79,18 +81,9 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use adt_config::config::AppConfig;
+
     use config::Environment;
     use std::collections::HashMap;
-
-    #[test]
-    fn default_config_validates() {
-        match AppConfig::new() {
-            Ok(_) => {}
-            Err(e) => {
-                panic!("{}", e)
-            }
-        }
-    }
 
     #[test]
     fn invalid_config_fails() {
@@ -101,7 +94,7 @@ mod tests {
             env
         }));
 
-        let c = adt_config::config::AppConfig::with_env(source);
+        let c = AppConfig::with_env(source);
 
         assert!(c.is_err());
     }

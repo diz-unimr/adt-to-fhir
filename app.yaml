@@ -1,6 +1,9 @@
 app:
   log_level: info
   telemetry_endpoint: http://localhost:4317
+  # sources: database, kafka (default)
+  data_source: kafka
+  db_connection_url: postgres://devadmin:devpassword123@localhost:5432/devdb
 
 kafka:
   brokers: localhost:9092
@@ -18,7 +21,7 @@ kafka:
 
 fhir:
   check_mode: lenient
-  meta_source: "https://fhir.diz.uni-marburg.de/data-source/orbis_adt"
+  meta_source: https://fhir.diz.uni-marburg.de/data-source/orbis_adt
   facility_id: "12345678"
   bundle_identifier_system: https://fhir.diz.uni-marburg.de/sid/bundle-id
   person:
