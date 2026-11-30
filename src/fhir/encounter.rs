@@ -593,6 +593,11 @@ fn map_period(msg: &Message, lvl: &EncounterType) -> Result<Period, MappingError
                             );
                             Some(start.clone())
                         }
+                        // end date of delete messages may be invalid and is also not important
+                        (_, MessageType::A11)
+                        | (_, MessageType::A12)
+                        | (_, MessageType::A27)
+                        | (_, MessageType::A38) => None,
                         (_, _) => {
                             if let Some(dis_date) = discharge_date {
                                 if start <= dis_date && msg_type.eq(&MessageType::A08) {

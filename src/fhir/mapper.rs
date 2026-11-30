@@ -805,6 +805,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
             "a06_teilsstationaer_test.hl7",
             "a07_nachstationaer_test.hl7",
             "a11_test.hl7",
+            "a12_test.hl7",
             "a34_test.hl7",
             "a38_test.hl7",
         ];
