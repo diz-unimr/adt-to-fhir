@@ -4,16 +4,15 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-fhir-model = { version = "0.12.1", default-features = false, features = ["builders", "r4b"] }
-log = "0.4.34"
-anyhow = "1.0.104"
+fhir-model = { version = "0.13.0", default-features = false, features = ["builders", "r4b"] }
+log = "0.4.35"
+anyhow = "1.0.105"
 thiserror = "2.0.21"
-#serde_json = "1.0"
 chrono-tz = "0.10.4"
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 derive_builder = "0.20.2"
 adt-config = { path = "../adt-config" }
-regex = "1.13.1"
+regex = "1.13.2"
 uuid = { version = "1.26.0", features = ["v5"] }
 
 
@@ -22,5 +21,5 @@ uuid = { version = "1.26.0", features = ["v5"] }
 #mock-collector = "0.2.14"
 #reqwest = { version = "0.13", features = ["json", "blocking"] }
 adt-config = { path = "../adt-config", features = ["test-utils"] }
-rstest = "0.28.0"
+rstest = "0.29.1"
 time = "0.3.55"

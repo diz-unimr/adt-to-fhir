@@ -60,9 +60,9 @@ pub fn resource_ref(
     id: &str,
     system: &str,
 ) -> Result<Reference, BuilderError> {
-    Ok(Reference::builder()
+    Reference::builder()
         .reference(format!("{res_type}?{}", identifier_search(system, id)))
-        .build()?)
+        .build()
 }
 
 pub enum EntryRequestType {
@@ -193,16 +193,23 @@ pub fn conditional_reference(identifier: &Identifier) -> Result<String, ContentE
     ))
 }
 
-pub fn build_usual_identifier(
+pub fn build_usual_identifier_by_components(
     value_components: Vec<&str>,
     system: String,
 ) -> Result<Identifier, BuilderError> {
     let identifier_value = value_components.join("_");
 
+    build_usual_identifier_by_value(identifier_value, system)
+}
+
+pub fn build_usual_identifier_by_value(
+    value: String,
+    system: String,
+) -> Result<Identifier, BuilderError> {
     Identifier::builder()
         .r#use(IdentifierUse::Usual)
         .system(system)
-        .value(identifier_value)
+        .value(value)
         .build()
 }
 
@@ -315,8 +322,8 @@ mod tests {
 
     #[test]
     fn parse_date_test() {
-        let nd = NaiveDate::from_ymd(2021, 1, 10);
-        match parse_date(Some(nd)).unwrap() {
+        let nd = NaiveDate::from_ymd_opt(2021, 1, 10);
+        match parse_date(nd).unwrap() {
             Some(date) => {
                 assert_eq!(date, Date::from_str("2021-01-10").unwrap())
             }

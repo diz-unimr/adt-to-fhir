@@ -1,7 +1,7 @@
 use crate::canonical_model::canonical_obervation::ObservationCdm;
 use crate::fhir_error::{ContentError, FhirMappingError};
 use crate::mapping::misc::{
-    EntryRequestType, build_usual_identifier, bundle_entry, get_cc_with_one_code,
+    EntryRequestType, build_usual_identifier_by_components, bundle_entry, get_cc_with_one_code,
     parse_datetime_from_offset, resource_ref,
 };
 use adt_config::config::Fhir;
@@ -89,7 +89,7 @@ fn map_vital_status(
                 SURVEY_CATEGORY_CODE.into(),
                 VITAL_SIGNS_CATEGORY_SYSTEM.into(),
             )?)])
-            .identifier(vec![Some(build_usual_identifier(
+            .identifier(vec![Some(build_usual_identifier_by_components(
                 vec![
                     LOINC_PATIENT_DISPOSITION,
                     data.pid.as_str(),
@@ -152,7 +152,7 @@ fn map_body_length(
             get_birth_obs_builder(
                 input,
                 config,
-                build_usual_identifier(
+                build_usual_identifier_by_components(
                     vec![
                         LOINC_BODY_HEIGHT,
                         input.pid.as_str(),
@@ -205,7 +205,7 @@ fn map_body_weight(
     config: &Fhir,
 ) -> Result<Option<Observation>, ContentError> {
     if let Some(quantity_value) = input.weight {
-        let identifier = build_usual_identifier(
+        let identifier = build_usual_identifier_by_components(
             vec![
                 LOINC_BODY_WEIGHT,
                 input.pid.as_str(),
@@ -265,7 +265,7 @@ fn map_head_circumference(
     config: &Fhir,
 ) -> Result<Option<Observation>, ContentError> {
     if let Some(quantity_value) = input.head_circumference {
-        let identifier = build_usual_identifier(
+        let identifier = build_usual_identifier_by_components(
             vec![
                 LOINC_HEAD_CIRCUMFERENCE,
                 input.pid.as_str(),

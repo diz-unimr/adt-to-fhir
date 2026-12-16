@@ -1,17 +1,15 @@
 use crate::canonical_model::canonical_location::{LocationCdm, LocationCdmType};
 use crate::fhir_error::FhirMappingError;
 use crate::mapping::misc::{
-    EntryRequestType, bundle_entry, get_cc_with_one_code, get_meta, resource_ref,
+    EntryRequestType, build_usual_identifier_by_components, build_usual_identifier_by_value,
+    bundle_entry, get_cc_with_one_code, get_meta, resource_ref,
 };
 use adt_config::config::Fhir;
-
-use fhir_model::r4b::codes::IdentifierUse;
 use fhir_model::r4b::resources::{BundleEntry, Location, ResourceType};
-use fhir_model::r4b::types::Identifier;
 
-pub fn map(input: &Vec<LocationCdm>, config: &Fhir) -> Result<Vec<BundleEntry>, FhirMappingError> {
+pub fn map(input: &[LocationCdm], config: &Fhir) -> Result<Vec<BundleEntry>, FhirMappingError> {
     let mapped_locations = input
-        .into_iter()
+        .iter()
         .map(|loc| map_to_fhir(loc, config))
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -32,13 +30,10 @@ pub fn map_to_fhir(input: &LocationCdm, config: &Fhir) -> Result<Location, FhirM
                     "wa".to_string(),
                     LOCATION_TYPE_SYSTEM.to_string(),
                 )?)
-                .identifier(vec![Some(
-                    Identifier::builder()
-                        .r#use(IdentifierUse::Usual)
-                        .system(config.location.system_ward.to_string())
-                        .value(input.name.to_string())
-                        .build()?,
-                )])
+                .identifier(vec![Some(build_usual_identifier_by_components(
+                    get_location_identifier(input.name.as_str(), input.is_icu),
+                    config.location.system_ward.to_string(),
+                )?)])
                 .build()?;
             if input.is_icu {
                 location.r#type = vec![Some(get_cc_with_one_code(
@@ -62,13 +57,10 @@ pub fn map_to_fhir(input: &LocationCdm, config: &Fhir) -> Result<Location, FhirM
                 "ro".to_string(),
                 LOCATION_TYPE_SYSTEM.to_string(),
             )?)
-            .identifier(vec![Some(
-                Identifier::builder()
-                    .r#use(IdentifierUse::Usual)
-                    .system(config.location.system_room.to_string())
-                    .value(input.name.to_string())
-                    .build()?,
-            )])
+            .identifier(vec![Some(build_usual_identifier_by_value(
+                input.name.to_string(),
+                config.location.system_room.to_string(),
+            )?)])
             .build()?),
         LocationCdmType::Bed => Ok(Location::builder()
             .meta(get_meta(config)?)
@@ -76,13 +68,21 @@ pub fn map_to_fhir(input: &LocationCdm, config: &Fhir) -> Result<Location, FhirM
                 "bd".to_string(),
                 LOCATION_TYPE_SYSTEM.to_string(),
             )?)
-            .identifier(vec![Some(
-                Identifier::builder()
-                    .r#use(IdentifierUse::Usual)
-                    .system(config.location.system_bed.to_string())
-                    .value(input.name.to_string())
-                    .build()?,
-            )])
+            .identifier(vec![Some(build_usual_identifier_by_value(
+                input.name.to_string(),
+                config.location.system_bed.to_string(),
+            )?)])
             .build()?),
+    }
+}
+// location may be used by an ICU facility
+// this status may change over time, but it will not change while a patient is assigned to it.
+// therefore it will suffice to add ICU status to every location identifier, if needed.
+fn get_location_identifier(location_id: &str, is_icu: bool) -> Vec<&str> {
+    // location may be assigned to a ICU to be able to reference both states, we add status here.
+    if is_icu {
+        vec![location_id, "ICU"]
+    } else {
+        vec![location_id]
     }
 }

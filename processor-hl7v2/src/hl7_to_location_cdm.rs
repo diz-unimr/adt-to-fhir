@@ -104,7 +104,7 @@ pub(crate) fn create_locations_new(
     Ok(locations)
 }
 
-fn get_location_status(msg: &Message) -> anyhow::Result<bool, Hl7MessageAccessError> {
+fn get_location_status(msg: &Message) -> Result<bool, Hl7MessageAccessError> {
     match message_type(msg)? {
         MessageType::A04 | MessageType::A03 => Ok(true),
         _ => {

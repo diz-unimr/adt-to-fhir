@@ -17,7 +17,8 @@ use crate::hl7_to_location_cdm;
 use adt_config::resources::ResourceMap;
 use fhir_core::canonical_model::canonical_location::LocationCdmType;
 use hl7_parser::Message;
-use log::{Level, log};
+use log::{Level, log, warn};
+use time::OffsetDateTime;
 
 pub fn map(
     msg: &Message,
@@ -102,10 +103,12 @@ fn extract_raw_data(
         Hl7MessageAccessError::MissingMessageValue("ZBE-2".to_string()),
     )?)?;
 
-    let movement_end = match query(msg, ZBE_3) {
-        Some(movement_end) => Some(parse_to_datetime(movement_end)?),
+    let discharge_date = match query(msg, PV1_45) {
+        Some(discharge_date) => Some(parse_to_datetime(discharge_date)?),
         None => None,
     };
+
+    let movement_end = get_movement_end(msg, movement_start, discharge_date, bed_status)?;
 
     // hospitalization
     let aufnahmegrund_3_u_4 = match query(msg, PV1_4__2_1) {
@@ -164,11 +167,6 @@ fn extract_raw_data(
         ],
     )?;
 
-    let discharge_date = match query(msg, PV1_45) {
-        Some(discharge_date) => Some(parse_to_datetime(discharge_date)?),
-        None => None,
-    };
-
     let fall = EncounterCdmBuilder::default()
         .meta(operation)
         .pid(pid)
@@ -199,6 +197,46 @@ fn extract_raw_data(
         })?;
 
     Ok(fall)
+}
+
+fn get_movement_end(
+    msg: &Message,
+    movement_start: OffsetDateTime,
+    discharge_date: Option<OffsetDateTime>,
+    bed_status: &str,
+) -> Result<Option<OffsetDateTime>, Hl7MappingError> {
+    let msg_type = message_type(msg)?;
+
+    Ok(match query(msg, ZBE_3) {
+        Some(movement_end) => Some(parse_to_datetime(movement_end)?),
+        None => {
+            if bed_status == "NS" || msg_type.eq(&A04) {
+                // cleaner impl. set data absent reason, but currently not supported at consumer app
+                Some(movement_start)
+            } else {
+                if let Some(discharge) = discharge_date
+                    && msg_type.eq(&MessageType::A08)
+                {
+                    if movement_start <= discharge {
+                        warn!(
+                            "Msg ID '{}': updating discharged encounter without end data to movement. start is before discharge, assuming update of A04 registration message. use end=start",
+                            get_message_key(msg)?
+                        );
+                        // workaround
+                        Some(movement_start)
+                    } else {
+                        warn!(
+                            "Msg ID '{}': Start date AFTER discharge without post-inpatient status! Also message is missing end date at ZBE.3! ",
+                            get_message_key(msg)?
+                        );
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        }
+    })
 }
 
 fn extract_diagnosis(msg: &Message) -> Result<Vec<EncounterDiagnosisCdm>, Hl7MappingError> {

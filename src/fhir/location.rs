@@ -1,12 +1,11 @@
 use crate::error::MappingError;
-use crate::fhir::mapper::is_inpatient_location;
-
+use crate::fhir::encounter::is_inpatient_location;
 use adt_config::config::Fhir;
 use adt_config::resources::ResourceMap;
 use anyhow::anyhow;
 use fhir_core::mapping::misc::{
-    EntryRequestType, build_usual_identifier, bundle_entry, get_cc_with_one_code, get_meta,
-    resource_ref,
+    EntryRequestType, build_usual_identifier_by_components, bundle_entry, get_cc_with_one_code,
+    get_meta, resource_ref,
 };
 use fhir_model::r4b::resources::{BundleEntry, EncounterLocation, Location, ResourceType};
 use hl7_parser::Message;
@@ -114,7 +113,7 @@ pub(crate) fn map_ward_location(
                 "wa".to_string(),
                 LOCATION_TYPE_SYSTEM.to_string(),
             )?)
-            .identifier(vec![Some(build_usual_identifier(
+            .identifier(vec![Some(build_usual_identifier_by_components(
                 vec![ward_id],
                 config.location.system_ward.to_string(),
             )?)])
@@ -151,7 +150,7 @@ pub(crate) fn map_room_location(
             "ro".to_string(),
             LOCATION_TYPE_SYSTEM.to_string(),
         )?)
-        .identifier(vec![Some(build_usual_identifier(
+        .identifier(vec![Some(build_usual_identifier_by_components(
             vec![pv1_3_1, pv1_3_2],
             config.location.system_room.clone(),
         )?)])
@@ -182,7 +181,7 @@ pub(crate) fn map_bed_location(
             "bd".to_string(),
             LOCATION_TYPE_SYSTEM.to_string(),
         )?)
-        .identifier(vec![Some(build_usual_identifier(
+        .identifier(vec![Some(build_usual_identifier_by_components(
             vec![pv1_3_1, pv1_3_2, pv1_3_3],
             config.location.system_bed.to_string(),
         )?)])

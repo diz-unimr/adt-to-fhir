@@ -9,35 +9,31 @@ members = ["fhir-core", "processor-hl7v2", "adt-config", "processor-sql"]
 [dependencies]
 rdkafka = { version = "0.38.0", features = ["ssl", "cmake-build"] }
 tokio = { version = "1.50.2", features = ["full"] }
-log = "0.4.34"
-env_logger = "0.11.11"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+log = "0.4.35"
+env_logger = "0.11.13"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 futures = "0.3.34"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-fhir-model = { version = "0.12.1", default-features = false, features = ["builders", "r4b"] }
+serde = { version = "1.0.230", features = ["derive", "serde_derive"] }
+serde_json = "1.0.157"
+fhir-model = { version = "0.13.0", default-features = false, features = ["builders", "r4b"] }
 hl7-parser = "0.3.0"
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 thiserror = "2.0.21"
-chrono = { version = "0.4.45", features = ["serde"] }
-#chrono-tz = "0.10"
-#regex = "1.12"
-tokio-util = "0.7.19"
-opentelemetry = "0.33.0"
-opentelemetry_sdk = "0.33.0"
-opentelemetry-otlp = { version = "0.33.0", features = ["grpc-tonic"] }
-itertools = "0.15.0"
-#uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4.46", features = ["serde"] }
+tokio-util = "0.7.20"
+opentelemetry = "0.33.1"
+opentelemetry_sdk = "0.33.1"
+opentelemetry-otlp = { version = "0.33.1", features = ["grpc-tonic"] }
+itertools = "0.16.0"
 fhir-core = { path = "fhir-core" }
 processor-hl7v2 = { path = "processor-hl7v2" }
 adt-config = { path = "adt-config" }
 config = "0.15.27"
-sqlx = "0.9.0"
 time = "0.3.55"
 #processor-csv = { path = "processor-csv" }
 
 [dev-dependencies]
-mock-collector = "0.2.14"
+mock-collector = "0.2.15"
 adt-config = { path = "adt-config", features = ["test-utils"] }
 insta = { version = "1.49.0", features = ["json", "redactions"] }
-rstest = "0.28.0"
+rstest = "0.29.1"

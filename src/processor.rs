@@ -13,6 +13,7 @@ use opentelemetry::KeyValue;
 use rdkafka::config::RDKafkaLogLevel;
 use rdkafka::consumer::{BaseConsumer, Consumer, ConsumerContext, Rebalance, StreamConsumer};
 use rdkafka::error::KafkaResult;
+use rdkafka::error::RDKafkaErrorCode::NotImplemented;
 use rdkafka::message::{BorrowedMessage, Headers};
 use rdkafka::producer::{FutureProducer, FutureRecord};
 use rdkafka::util::Timeout;
@@ -131,14 +132,13 @@ impl Processor {
     }
 
     async fn run_sql_source(self: Arc<Self>, id: i32) {
-        // todo:
+        //
         // 1.init database connection pool
-
         // 2. run processor-sql
         // 2.1 support cancellation
         // 3. map sql results to fhir via cdm mapper
         // 4. produce results to kafka result topic
-        //
+        todo!("run_sql_source not yet implemented");
     }
 
     async fn run_kafka_source(self: Arc<Self>, id: i32) {

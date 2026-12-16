@@ -151,18 +151,7 @@ fn map_period(cdm: &EncounterCdm, lvl: &EncounterLevel) -> Result<Period, Conten
         }
         Fachabteilungskontakt | Versorgungsstellenkontakt => {
             start = cdm.movement_start;
-            end = match cdm.movement_end {
-                // if end of movement is available use it
-                Some(_) => cdm.movement_end,
-                None => {
-                    if cdm.bed_status == "NS" || cdm.is_registration {
-                        // fixme: cleaner impl. set data absent reason
-                        Some(cdm.movement_start)
-                    } else {
-                        None
-                    }
-                }
-            };
+            end = cdm.movement_end;
         }
     }
 
@@ -1148,15 +1137,15 @@ mod tests {
     #[case(ProcessingOperation::Delete, HTTPVerb::Delete)]
     #[case(ProcessingOperation::UpdateAsCreate, HTTPVerb::Put)]
     #[case(ProcessingOperation::CreateIfNotExists, HTTPVerb::Post)]
-    fn map_test(#[case] processingOperation: ProcessingOperation, #[case] expected: HTTPVerb) {
+    fn map_test(#[case] processing_operation: ProcessingOperation, #[case] expected: HTTPVerb) {
         let mut cdm = get_dummy_encounter_cdm();
 
         let result = map(&cdm, &get_test_config(), &get_dummy_resources());
         assert!(result.is_ok());
 
-        cdm.meta.operation_lv1 = processingOperation;
-        cdm.meta.operation_lv2 = processingOperation;
-        cdm.meta.operation_lv3 = processingOperation;
+        cdm.meta.operation_lv1 = processing_operation;
+        cdm.meta.operation_lv2 = processing_operation;
+        cdm.meta.operation_lv3 = processing_operation;
 
         let entries = map(&cdm, &get_test_config(), &get_dummy_resources())
             .expect("map sollte bei Delete erfolgreich sein");

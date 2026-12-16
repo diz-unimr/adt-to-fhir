@@ -43,7 +43,7 @@ use fhir_core::canonical_model::canonical_patient::{
 use futures::stream::{BoxStream, StreamExt, TryStreamExt};
 use sqlx::{FromRow, PgPool};
 use time::{OffsetDateTime, PrimitiveDateTime};
-use time_tz::{OffsetResult, PrimitiveDateTimeExt, TimeZone};
+use time_tz::{OffsetError, PrimitiveDateTimeExt, TimeZone};
 // Pfad ggf. an dein Projekt anpassen.
 
 // ======================================================================
@@ -85,9 +85,9 @@ fn to_offset(
     value: PrimitiveDateTime,
 ) -> Result<OffsetDateTime, LoadError> {
     match value.assume_timezone(cfg.timezone) {
-        OffsetResult::Some(dt) => Ok(dt),
-        OffsetResult::Ambiguous(first, _second) => Ok(first),
-        OffsetResult::None => Err(LoadError::NonexistentLocalTime {
+        Ok(dt) => Ok(dt),
+        Err(OffsetError::Ambiguous(first, _)) => Ok(first),
+        Err(OffsetError::Undefined) => Err(LoadError::NonexistentLocalTime {
             table,
             key: key.to_owned(),
             column,

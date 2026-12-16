@@ -129,6 +129,7 @@ pub fn parse_fab<'a>(msg: &'a Message<'a>) -> Option<&'a str> {
         _ => None,
     }
 }
+
 #[cfg(test)]
 mod test {
     use crate::hl7::parse_department_name;

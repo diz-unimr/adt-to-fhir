@@ -39,20 +39,22 @@ impl FhirMapper {
         })
     }
 
-    pub(crate) fn map_cdm_to_fhir_bundle(
+    /// wrap bundle entries into FHIR bundle
+    fn wrap_to_fhir_bundle(
         &self,
-        cdm: [CdmModelData],
-    ) -> Result<Option<String>, MappingError> {
-        if resources.is_empty() {
+        entries: Vec<Option<BundleEntry>>,
+        source_data_id: String,
+    ) -> Result<Option<Bundle>, MappingError> {
+        if entries.is_empty() {
             return Ok(None);
         }
 
         let result = Bundle::builder()
             .r#type(BundleType::Transaction)
-            .entry(resources)
+            .entry(entries)
             .identifier(
                 Identifier::builder()
-                    .value(get_message_key(&v2_msg)?.to_string())
+                    .value(source_data_id)
                     .system(self.config.bundle_identifier_system.to_string())
                     .build()?,
             )
@@ -63,12 +65,10 @@ impl FhirMapper {
             )
             .build()?;
 
-        // serialize
-        let result = serde_json::to_string(&result).expect("failed to serialize output bundle");
-
         Ok(Some(result))
     }
 
+    /// main function to wrap HL7 processed results
     pub(crate) fn map_hl7_to_fhir_bundle(&self, msg: &str) -> Result<Option<String>, MappingError> {
         // deserialize
         let v2_msg = Message::parse_with_lenient_newlines(msg, true)?;
@@ -80,21 +80,9 @@ impl FhirMapper {
             return Ok(None);
         }
 
-        let result = Bundle::builder()
-            .r#type(BundleType::Transaction)
-            .entry(resources)
-            .identifier(
-                Identifier::builder()
-                    .value(get_message_key(&v2_msg)?.to_string())
-                    .system(self.config.bundle_identifier_system.to_string())
-                    .build()?,
-            )
-            .meta(
-                Meta::builder()
-                    .last_updated(Instant(OffsetDateTime::now_utc()))
-                    .build()?,
-            )
-            .build()?;
+        let source_date_key = get_message_key(&v2_msg)?.to_string();
+
+        let result = self.wrap_to_fhir_bundle(resources, source_date_key)?;
 
         // serialize
         let result = serde_json::to_string(&result).expect("failed to serialize output bundle");
@@ -180,16 +168,6 @@ impl FhirMapper {
             Ok(vec![])
         }
     }
-}
-
-pub fn is_inpatient_location(msg: &Message) -> Result<bool, MappingError> {
-    Ok(query(msg, PV1_2) == Some("I") && query(msg, PV1_3_5).map(|v| v == "KLINIKUM").is_some())
-}
-
-pub(crate) fn subject_ref(msg: &Message, sid: &str) -> Result<Reference, MappingError> {
-    let pid = query(msg, PID_2).ok_or(anyhow!("missing pid value in PID.2"))?;
-
-    resource_ref(&ResourceType::Patient, pid, sid).map_err(MappingError::BuilderError)
 }
 
 #[cfg(test)]
@@ -546,6 +524,7 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
             )
         }
     }
+
     #[test]
     fn a01_admission_snapshot_test() {
         let test_file = "a01_test.hl7";
@@ -554,8 +533,14 @@ ZBE|44444444^ORBIS|202601280923||INSERT"#;
         let mapper = FhirMapper::new(get_test_config()).unwrap();
         match mapper.map_hl7_to_fhir_bundle(binding.as_str()) {
             Ok(Some(result)) => {
-                let raw: Value = serde_json::from_str(&result).unwrap();
-                let b: Bundle = serde_json::from_value(raw).unwrap();
+                //  let b: Bundle = serde_json::from_str(&result).unwrap();
+                let b: Bundle = match serde_json::from_str(&result) {
+                    Ok(b) => b,
+                    Err(err) => {
+                        eprint!("{}", err);
+                        panic!("{:?}", err);
+                    }
+                };
                 assert_json_snapshot!(b,{
                     ".meta.lastUpdated" =>
                         "2026-08-14T07:52:30.71553162Z"
@@ -1090,7 +1075,11 @@ ZBE|30674176^ORBIS|202208221309||INSERT
             .clone();
 
         // check if identifier value is correct
-        assert_eq!(x, query(&msg, PV1_3_1).unwrap());
+        if expect_icu_type {
+            assert_eq!(x, format!("{}_ICU", query(&msg, PV1_3_1).unwrap()));
+        } else {
+            assert_eq!(x, query(&msg, PV1_3_1).unwrap());
+        }
     }
 
     #[test]

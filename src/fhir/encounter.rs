@@ -1,10 +1,9 @@
 use crate::error::MessageAccessError::MissingMessageValue;
-use crate::error::{MappingError, MessageAccessError, ParsingError};
+use crate::error::{MappingError, MessageAccessError};
 use crate::fhir::encounter::EncounterType::{Fachabteilungskontakt, Versorgungsstellenkontakt};
 use crate::fhir::location::{
     map_bed_location, map_room_location, map_ward_location, to_encounter_location,
 };
-use crate::fhir::mapper::{is_inpatient_location, subject_ref};
 use adt_config::config::Fhir;
 
 use EncounterType::Einrichtungskontakt;
@@ -32,18 +31,23 @@ use fhir_model::r4b::types::{
 };
 use hl7_parser::Message;
 use hl7_parser::message::Field;
-use log::{Level, log};
+use log::{Level, debug, log, warn};
 use processor_hl7v2::hl7::parser::{
-    MessageType, PID_21_1, PV1_2, PV1_3_1, PV1_3_2, PV1_3_3, PV1_4__2_1, PV1_36_1, PV1_39_1,
-    PV1_40_1, PV1_44, PV1_45, PV2_3_1, ZBE_1_1, ZBE_2, ZBE_3, check_is_numeric_ascii,
+    MessageType, PID_2, PID_21_1, PV1_2, PV1_3_1, PV1_3_2, PV1_3_3, PV1_3_5, PV1_4__2_1, PV1_36_1,
+    PV1_39_1, PV1_40_1, PV1_44, PV1_45, PV2_3_1, ZBE_1_1, ZBE_2, ZBE_3, check_is_numeric_ascii,
     get_message_key, message_type, query,
 };
 use processor_hl7v2::hl7::{
     is_begleitperson, is_ward_valid_icu, map_visit_number, parse_department_name,
 };
 
+use crate::error::MappingError::{ContentError, Hl7ParseError, Hl7ParsingError};
+use fhir_core::fhir_error::ContentError::ParsingError;
+use processor_hl7v2::hl7_error::Hl7MappingError::BuilderError;
+use processor_hl7v2::hl7_error::{Hl7MappingError, Hl7MessageParsingError};
 use std::cmp::PartialEq;
 use std::num::NonZeroU32;
+
 #[derive(PartialEq, Debug)]
 enum EncounterType {
     Einrichtungskontakt,
@@ -431,6 +435,18 @@ fn base_encounter(
     Ok(admit)
 }
 
+pub(crate) fn subject_ref(
+    msg: &Message,
+    sid: &str,
+) -> std::result::Result<Reference, Hl7MappingError> {
+    let pid = query(msg, PID_2).ok_or(anyhow!("missing pid value in PID.2"))?;
+
+    resource_ref(&ResourceType::Patient, pid, sid).map_err(|e| BuilderError {
+        builder_name: "ReferenceBuilder".to_string(),
+        builder_error: e.to_string(),
+    })
+}
+
 /// Maps the [`IdentifierUse::Usual`] identifier depending on the [`EncounterType`].
 fn map_level_identifier(
     encounter_type: &EncounterType,
@@ -562,39 +578,74 @@ fn map_admit_source(msg: &Message) -> Result<Option<Coding>> {
     }
 }
 
-fn map_period(msg: &Message, lvl: &EncounterType) -> Result<Period> {
+fn map_period(msg: &Message, lvl: &EncounterType) -> Result<Period, MappingError> {
     let start: DateTime;
     let end: Option<DateTime>;
+
+    let discharge_date = match query(msg, PV1_45) {
+        Some(end) => Some(parse_datetime(end).map_err(ParsingError)?),
+        None => None,
+    };
+
+    let msg_type = message_type(msg)?;
+
     match lvl {
         Einrichtungskontakt => {
             start = parse_datetime(
                 query(msg, PV1_44).ok_or(MissingMessageValue("PV1.44".to_string()))?,
-            )?;
+            )
+            .map_err(ParsingError)?;
 
-            end = match query(msg, PV1_45) {
-                Some(end) => Some(parse_datetime(end)?),
-                None => None,
-            };
+            end = discharge_date.clone();
         }
         Fachabteilungskontakt | Versorgungsstellenkontakt => {
-            start =
-                parse_datetime(query(msg, ZBE_2).ok_or(MissingMessageValue("ZBE-2".to_string()))?)?;
+            let zbe_start = query(msg, ZBE_2).ok_or(MissingMessageValue("ZBE-2".to_string()))?;
+            start = parse_datetime(zbe_start).map_err(ParsingError)?;
             end = match query(msg, ZBE_3) {
                 // if end of movement is available use it
-                Some(end) => Some(parse_datetime(end)?),
+                Some(end) => Some(parse_datetime(end).map_err(ParsingError)?),
                 None => {
-                    match (query(msg, PV1_2), message_type(msg)?) {
+                    match (query(msg, PV1_2), &msg_type) {
                         // A04 get never an end date form source system - therefore we use start date here as well
                         // 'NS' fallback post-inpatient is day patient status thus has no end of movement like A04
-                        (Some("NS"), _) | (_, MessageType::A04) => Some(start.clone()),
-                        (_, _) => None,
+                        (Some("NS"), _) | (_, MessageType::A04) => {
+                            debug!(
+                                "apply workaround set encounter.priod.end with value from ZBE.2 in case of A04 or bed status 'NS'."
+                            );
+                            Some(start.clone())
+                        }
+                        // end date of delete messages may be invalid and is also not important
+                        (_, MessageType::A11)
+                        | (_, MessageType::A12)
+                        | (_, MessageType::A27)
+                        | (_, MessageType::A38) => None,
+                        (_, _) => {
+                            if let Some(dis_date) = discharge_date {
+                                if start <= dis_date && msg_type.eq(&MessageType::A08) {
+                                    warn!(
+                                        "Msg ID '{}': updating discharged encounter without end data to movement. start is before discharge, assuming update of A04 registration message. use end=start",
+                                        get_message_key(msg)?
+                                    );
+                                    // workaround
+                                    Some(start.clone())
+                                } else {
+                                    warn!(
+                                        "Msg ID '{}': Start date AFTER discharge without post-inpatient status! Also message is missing end date at ZBE.3! ",
+                                        get_message_key(msg)?
+                                    );
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        }
                     }
                 }
             };
         }
     }
 
-    let mut period: Period = Period::builder().start(start).build()?;
+    let mut period: Period = Period::builder().start(start.clone()).build()?;
     if end.is_some() {
         period.end = end;
     }
@@ -836,7 +887,7 @@ fn map_conditions(msg: &Message, config: &Fhir) -> Result<Vec<Option<EncounterDi
             let priority_u32 = priority
                 .raw_value()
                 .parse::<f32>()
-                .map_err(ParsingError::ParseFloatError)?
+                .map_err(|e| anyhow::anyhow!("{}", e))?
                 .floor() as u32;
 
             let rank_nz = NonZeroU32::new(priority_u32).ok_or_else(|| {
@@ -1017,6 +1068,10 @@ fn map_diagnose_local_codes(
     }
 
     Ok(result)
+}
+
+pub(crate) fn is_inpatient_location(msg: &Message) -> Result<bool> {
+    Ok(query(msg, PV1_2) == Some("I") && query(msg, PV1_3_5).map(|v| v == "KLINIKUM").is_some())
 }
 
 #[cfg(test)]
